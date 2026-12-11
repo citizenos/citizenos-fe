@@ -1,5 +1,5 @@
 import { Injectable, OnInit, ChangeDetectorRef, Inject } from '@angular/core';
-import { BehaviorSubject, exhaustMap, map, shareReplay, switchMap, tap, take, combineLatest, Subject } from 'rxjs';
+import { BehaviorSubject, catchError, exhaustMap, finalize, map, Observable, of, shareReplay, switchMap, tap, take, combineLatest, Subject } from 'rxjs';
 import { Router, ActivatedRoute } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import * as jsonpatch from 'fast-json-patch';
@@ -38,6 +38,7 @@ export class ActivityService extends ItemsListService {
   public filters = ['all', 'userTopics', 'userGroups', 'user', 'self'];
   params$ = new BehaviorSubject(Object.assign({}, this.params));
   private loadUnread$ = new BehaviorSubject<void>(undefined);
+  private unreadStreams = new Map<string, Observable<any>>();
   lastViewTime = <string | null>null;
   constructor(public Location: LocationService, public Auth: AuthService, public http: HttpClient, public $translate: TranslateService, public router: Router) {
     super();
@@ -45,10 +46,23 @@ export class ActivityService extends ItemsListService {
   }
 
   loadUnreadItems(params?: { [key: string]: any }) {
-    return this.loadUnread$.pipe(
-      exhaustMap(() => this.getUnreadActivities(params)),
-      shareReplay()
+    const key = params?.['groupId']
+      ? `g:${params['groupId']}`
+      : params?.['topicId']
+        ? `t:${params['topicId']}`
+        : 'global';
+    const existing = this.unreadStreams.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const stream$ = this.loadUnread$.pipe(
+      switchMap(() => this.getUnreadActivities(params).pipe(catchError(() => of(0)))),
+      finalize(() => this.unreadStreams.delete(key)),
+      shareReplay({ bufferSize: 1, refCount: true })
     );
+    this.unreadStreams.set(key, stream$);
+    return stream$;
   };
 
   reloadUnreadItems(): void {
